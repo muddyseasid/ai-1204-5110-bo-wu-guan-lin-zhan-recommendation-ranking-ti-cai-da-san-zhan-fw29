@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from typing import Any, Sequence
 
 from .contracts import (
@@ -19,7 +20,34 @@ class GalleryFeaturePackService:
         self._packer = GalleryFeaturePacker(recency_decay=recency_decay)
 
     @staticmethod
+    def _optional_finite(raw: dict[str, Any], keys: tuple[str, ...]) -> float | None:
+        for key in keys:
+            if key in raw and raw[key] is not None:
+                try:
+                    value = float(raw[key])
+                except (TypeError, ValueError):
+                    continue
+                if math.isfinite(value):
+                    return value
+        return None
+
+    @staticmethod
     def parse_visitor(raw: dict[str, Any]) -> VisitorContext:
+        remaining = GalleryFeaturePackService._optional_finite(
+            raw,
+            (
+                "remaining_minutes",
+                "remaining_time_minutes",
+                "time_budget_minutes",
+                "visit_time_budget_minutes",
+                "budget_minutes",
+                "available_minutes",
+            ),
+        )
+        closing_hour = GalleryFeaturePackService._optional_finite(
+            raw,
+            ("closing_hour", "museum_closing_hour", "close_hour", "closing_time_hour"),
+        )
         return VisitorContext(
             visitor_id=str(raw.get("visitor_id") or "anonymous_visitor"),
             preferred_themes=tuple(str(t) for t in raw.get("preferred_themes") or ()),
@@ -30,6 +58,8 @@ class GalleryFeaturePackService:
             is_member=bool(raw.get("is_member", False)),
             visit_hour=int(raw.get("visit_hour", 11)),
             party_size=max(1, int(raw.get("party_size", 1))),
+            remaining_minutes=remaining,
+            closing_hour=closing_hour,
         )
 
     @staticmethod

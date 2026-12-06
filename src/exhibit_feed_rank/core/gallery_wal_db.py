@@ -7,7 +7,7 @@ import os
 import sqlite3
 import tempfile
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator
@@ -23,8 +23,9 @@ class PolicyConfigSnapshot:
     theme_weights: dict[str, float]
     ctr_model: dict[str, float]
     temporal_curve: dict[str, float | int]
-    updated_by: str
-    reason: str
+    time_budget: dict[str, Any] = field(default_factory=dict)
+    updated_by: str = "system_init"
+    reason: str = "bootstrap policy"
 
 
 def utc_now_iso() -> str:
@@ -46,6 +47,7 @@ def load_policy_config(config_path: str | Path) -> PolicyConfigSnapshot:
             str(k): (int(v) if isinstance(v, int) and not isinstance(v, bool) else float(v))
             for k, v in raw.get("temporal_curve", {}).items()
         },
+        time_budget={str(k): v for k, v in raw.get("time_budget", {}).items()},
         updated_by=str(raw.get("updated_by", "system_init")),
         reason=str(raw.get("reason", "bootstrap policy")),
     )

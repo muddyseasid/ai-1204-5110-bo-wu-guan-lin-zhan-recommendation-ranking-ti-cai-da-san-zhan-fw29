@@ -40,6 +40,11 @@ class VisitorContext:
     is_member: bool = False
     visit_hour: int = 11
     party_size: int = 1
+    # Whole-visit time budget for the final combo (minutes remaining). When None the
+    # M8 visit_time_budget stage derives it from visit_hour and the policy closing hour.
+    remaining_minutes: float | None = None
+    # Optional visitor-specific museum closing hour (24h clock, e.g. 17.5 == 17:30).
+    closing_hour: float | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -52,6 +57,8 @@ class VisitorContext:
             "is_member": self.is_member,
             "visit_hour": self.visit_hour,
             "party_size": self.party_size,
+            "remaining_minutes": self.remaining_minutes,
+            "closing_hour": self.closing_hour,
         }
 
 

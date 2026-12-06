@@ -24,6 +24,7 @@ from exhibit_feed_rank.curator_quota_book.service import CuratorQuotaBookService
 from exhibit_feed_rank.gallery_feature_pack.service import GalleryFeaturePackService
 from exhibit_feed_rank.theme_window_mixer.service import ThemeWindowMixerService
 from exhibit_feed_rank.visit_rank_recorder.service import VisitRankRecorderService
+from exhibit_feed_rank.visit_time_budget.service import VisitTimeBudgetService
 
 
 def _project_root() -> Path:
@@ -40,7 +41,13 @@ def default_sample_path(filename: str) -> Path:
 
 
 class MuseumRankPipeline:
-    """Coordinates M1 -> M2 -> M6 -> M3 -> M4 -> M5 -> M7 via public module services."""
+    """Coordinates M1 -> M2 -> M6 -> M3 -> M4 -> M5 -> M8 -> M7 via public module services.
+
+    M8 (visit_time_budget) is the whole-combo final stage: it contracts the M5 slate so
+    cumulative viewing plus cross-hall walking fits the visitor's remaining time budget,
+    keeps the sliding-window theme mix, and the shrunk slate is then reconciled and booked
+    by M7 under the same active policy version.
+    """
 
     def __init__(self, db_path: str | Path, policy_config_path: str | Path) -> None:
         self.snapshot = load_policy_config(policy_config_path)
@@ -51,6 +58,7 @@ class MuseumRankPipeline:
         self.arbiter_service = CrowdCapArbiterService()
         self.mixer_service = ThemeWindowMixerService()
         self.decay_service = ClosingDecayBoostService.from_mapping(self.snapshot.temporal_curve)
+        self.time_budget_service = VisitTimeBudgetService.from_mapping(self.snapshot.time_budget)
         self.recorder_service = VisitRankRecorderService(self.store)
 
     def run_rerank(
@@ -74,12 +82,44 @@ class MuseumRankPipeline:
             slot_allocation=allocation,
         )
         schedule = self.decay_service.apply_temporal_boost(mix_report)
+
+        # M8: whole-order cumulative dwell + cross-hall walking budget shrink, keeping the
+        # theme sliding-window mix. Per-request overrides may carry a time_budget object
+        # and/or top-level remaining-budget scalar aliases.
+        budget_overrides: dict[str, Any] = {}
+        request_budget_section = payload.get("time_budget")
+        if isinstance(request_budget_section, dict):
+            budget_overrides.update(request_budget_section)
+        for scalar_key in (
+            "remaining_minutes",
+            "remaining_time_minutes",
+            "time_budget_minutes",
+            "visit_time_budget_minutes",
+            "budget_minutes",
+            "available_minutes",
+            "closing_hour",
+            "museum_closing_hour",
+            "close_hour",
+            "visit_hour",
+        ):
+            if scalar_key in payload and payload[scalar_key] is not None:
+                budget_overrides.setdefault(scalar_key, payload[scalar_key])
+        time_plan = self.time_budget_service.plan_final_combo(
+            schedule_result=schedule,
+            visitor=visitor,
+            policy=policy,
+            request_overrides=budget_overrides or None,
+        )
+        final_schedule = time_plan.final_schedule
+        time_budget_report = time_plan.to_dict()
+
         ledger = self.recorder_service.record_and_reconcile(
             visitor_id=visitor.visitor_id,
-            schedule_result=schedule,
+            schedule_result=final_schedule,
             policy=policy,
             slot_allocation=allocation,
             export_path=export_path,
+            time_budget_report=time_budget_report,
         )
         return {
             "batch_id": ledger.batch_id,
@@ -121,7 +161,9 @@ class MuseumRankPipeline:
                 "window_violations": mix_report.window_violations,
                 "channel_stats": [s.to_dict() for s in mix_report.channel_stats],
             },
-            "schedule": schedule.to_dict(),
+            "schedule": final_schedule.to_dict(),
+            "schedule_before_time_budget": schedule.to_dict(),
+            "time_budget": time_budget_report,
             "reconciliation": ledger.reconciliation.to_dict(),
             "exported_path": ledger.exported_path,
         }

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 from exhibit_feed_rank.closing_decay_boost.contracts import ClosingScheduleResult
 from exhibit_feed_rank.core.gallery_wal_db import GalleryWalStore
@@ -29,6 +30,7 @@ class VisitRankRecorderService:
         slot_allocation: ThemeSlotAllocation,
         export_path: str | Path | None = None,
         batch_id: str | None = None,
+        time_budget_report: dict[str, Any] | None = None,
     ) -> RecordedScheduleLedger:
         return self._reconciler.record(
             visitor_id=visitor_id,
@@ -37,6 +39,7 @@ class VisitRankRecorderService:
             slot_allocation=slot_allocation,
             export_path=export_path,
             batch_id=batch_id,
+            time_budget_report=time_budget_report,
         )
 
     def preview_reconciliation(
@@ -46,6 +49,7 @@ class VisitRankRecorderService:
         schedule_result: ClosingScheduleResult,
         policy: GalleryQuotaPolicy,
         slot_allocation: ThemeSlotAllocation,
+        time_budget_report: dict[str, Any] | None = None,
     ) -> ReconciliationReport:
         return self._reconciler.reconcile(
             batch_id=batch_id,
@@ -53,6 +57,7 @@ class VisitRankRecorderService:
             schedule=schedule_result,
             policy=policy,
             slot_allocation=slot_allocation,
+            time_budget_report=time_budget_report,
         )
 
     def fetch_ledger(self, batch_id: str) -> RecordedScheduleLedger | None:

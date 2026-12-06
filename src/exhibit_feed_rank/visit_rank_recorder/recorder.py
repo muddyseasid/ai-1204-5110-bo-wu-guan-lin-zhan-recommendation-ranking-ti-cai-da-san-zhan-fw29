@@ -39,6 +39,7 @@ class VisitRankReconciler:
         schedule: ClosingScheduleResult,
         policy: GalleryQuotaPolicy,
         slot_allocation: ThemeSlotAllocation,
+        time_budget_report: dict[str, Any] | None = None,
     ) -> ReconciliationReport:
         items = schedule.ranked_items
         actual_counts: dict[str, int] = {}
@@ -130,6 +131,45 @@ class VisitRankReconciler:
             )
         )
 
+        # 7. M8 whole-combo visit time budget (cumulative dwell + cross-hall walking).
+        #    The planner guarantees feasibility; the reconciler independently cross-checks
+        #    that the persisted slate is exactly the budget-plan's delivered combo and that
+        #    the plan reports within-budget and window preservation at this policy version.
+        if time_budget_report is not None:
+            ledger_ids = [it.exhibit_id for it in items]
+            planned_ids = [str(x) for x in time_budget_report.get("selected_ids", ())]
+            total_time = float(time_budget_report.get("total_time_minutes", 0.0) or 0.0)
+            budget = float(time_budget_report.get("budget_minutes", 0.0) or 0.0)
+            # The plan JSON rounds minutes to 3 decimals for display; allow that rounding
+            # granularity plus float drift in this independent ledger cross-check. The
+            # planner's authoritative full-precision guarantee is the within_budget flag.
+            tolerance = 5e-4 + 1e-6
+            stage_enabled = bool(time_budget_report.get("enabled", True))
+            identity_ok = (
+                ledger_ids == planned_ids
+                and int(time_budget_report.get("policy_version", policy.version)) == policy.version
+            )
+            budget_ok = identity_ok and (
+                not stage_enabled
+                or (
+                    bool(time_budget_report.get("within_budget", False))
+                    and total_time <= budget + tolerance
+                )
+            )
+            checks.append(
+                InvariantCheckItem(
+                    name="visit_time_budget_route",
+                    passed=budget_ok,
+                    detail=(
+                        f"combo time {total_time:.1f}m <= remaining budget {budget:.1f}m; "
+                        f"final_count={len(items)}; window_preserved="
+                        f"{time_budget_report.get('window_preserved', schedule.window_preserved)}; "
+                        f"shrink_reason={time_budget_report.get('shrink_reason', 'n/a')}; "
+                        f"stage_enabled={stage_enabled}; policy v{policy.version}"
+                    ),
+                )
+            )
+
         all_passed = all(c.passed for c in checks)
         return ReconciliationReport(
             batch_id=batch_id,
@@ -141,6 +181,7 @@ class VisitRankReconciler:
             actual_theme_counts=actual_counts,
             checks=tuple(checks),
             all_passed=all_passed,
+            time_budget=time_budget_report,
         )
 
     def record(
@@ -151,6 +192,7 @@ class VisitRankReconciler:
         slot_allocation: ThemeSlotAllocation,
         export_path: str | Path | None = None,
         batch_id: str | None = None,
+        time_budget_report: dict[str, Any] | None = None,
     ) -> RecordedScheduleLedger:
         resolved_batch_id = batch_id or f"rank_{uuid.uuid4().hex[:12]}"
         created_at = utc_now_iso()
@@ -160,6 +202,7 @@ class VisitRankReconciler:
             schedule=schedule,
             policy=policy,
             slot_allocation=slot_allocation,
+            time_budget_report=time_budget_report,
         )
         serialized_items = tuple(item.to_dict() for item in schedule.ranked_items)
 
@@ -228,6 +271,7 @@ class VisitRankReconciler:
             actual_theme_counts={str(k): int(v) for k, v in report_dict["actual_theme_counts"].items()},
             checks=checks,
             all_passed=bool(report_dict["all_passed"]),
+            time_budget=report_dict.get("time_budget"),
         )
         return RecordedScheduleLedger(
             batch_id=str(row["batch_id"]),

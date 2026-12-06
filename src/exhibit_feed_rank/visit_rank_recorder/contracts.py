@@ -31,6 +31,10 @@ class ReconciliationReport:
     actual_theme_counts: dict[str, int]
     checks: tuple[InvariantCheckItem, ...]
     all_passed: bool
+    # M8 whole-combo time-budget audit snapshot (budget, accounting, shrink decision).
+    # Persisted inside the ledger's reconciliation JSON so the shrunk final combo and the
+    # policy version are booked into the same ledger revision.
+    time_budget: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -43,6 +47,7 @@ class ReconciliationReport:
             "actual_theme_counts": dict(self.actual_theme_counts),
             "all_passed": self.all_passed,
             "checks": [c.to_dict() for c in self.checks],
+            "time_budget": self.time_budget,
         }
 
 
